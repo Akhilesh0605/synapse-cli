@@ -1,290 +1,221 @@
+"""Orchestrator contract tests — hermetic.
+
+Every external boundary is stubbed:
+
+* intent LLM      -> ``generate_command``
+* shell LLM       -> ``generate_shell_command``
+* executor        -> ``CommandExecutor`` / ``SandboxExecutor``
+* persistence     -> ``save_command_history`` / ``update_memory``
+* memory context  -> ``get_memory_context``
+
+No network, no database, no shell.
+
+The key safety contract under test (P0-6):
+
+    execution policy requires_confirmation -> executor must NOT run
+    policy/validation BLOCK                -> executor must NOT run
+    allowed                                -> executor runs exactly once
+"""
+
+import uuid
+from datetime import datetime
+
 import pytest
 
-from app.core.orchestrator import process_query
-from app.schemas.intent_schema import IntentSchema
+from synapsecli.core import orchestrator
+from synapsecli.core.orchestrator import process_query
+from synapsecli.schemas.command_schema import ShellCommandSchema
+from synapsecli.schemas.execution_schema import ExecutionResult
+from synapsecli.schemas.intent_schema import IntentSchema
+
+pytestmark = pytest.mark.integration
 
 
-# ---------------------------------------------------------
-# SAFE SUCCESSFUL EXECUTION
-# ---------------------------------------------------------
+class FakeExecutor:
+    calls = 0
+    last = None
 
-def test_pipeline_executes_safe_command():
+    @classmethod
+    def execute(cls, schema, policy):
+        cls.calls += 1
+        cls.last = (schema, policy)
+        return ExecutionResult(
+            request_id=str(uuid.uuid4()),
+            success=True,
+            stdout="ok",
+            stderr="",
+            return_code=0,
+            execution_time_ms=1,
+            timed_out=False,
+            killed=False,
+            command=schema.command,
+            shell_type=schema.shell_type,
+            retry_attempt=0,
+            started_at=datetime.now(),
+            completed_at=datetime.now(),
+        )
 
-    result = process_query("show python version")
 
-    assert result["status"] in ["success", "execution_failed"]
+@pytest.fixture(autouse=True)
+def _reset_fake_executor():
+    FakeExecutor.calls = 0
+    FakeExecutor.last = None
+    yield
+    FakeExecutor.calls = 0
+    FakeExecutor.last = None
 
-    trace = result["trace"]
 
-    assert trace["stages_run"] >= 5
+def _intent(**overrides):
+    data = dict(
+        action_type="system_command",
+        intent="show_username",
+        capability="runtime.info",
+        requires_shell=True,
+        shell_type="powershell",
+        parameters={},
+        risk_level="LOW",
+        confidence="HIGH",
+        explanation="Hermetic orchestrator test intent.",
+    )
+    data.update(overrides)
+    return IntentSchema(**data)
 
-    stage_names = [s["stage_name"] for s in trace["stages"]]
 
-    assert "execution" in stage_names
+def _command(**overrides):
+    data = dict(
+        shell_type="powershell",
+        command="whoami",
+        explanation="Hermetic orchestrator test command.",
+        expected_risk="LOW",
+        requires_confirmation=False,
+        requires_sudo=False,
+        confidence="HIGH",
+        retry_attempt=0,
+        error_context=None,
+    )
+    data.update(overrides)
+    return ShellCommandSchema(**data)
 
-    execution_stage = next(
-        s for s in trace["stages"]
-        if s["stage_name"] == "execution"
+
+def _install(monkeypatch, intent, command, shell_calls=None):
+    monkeypatch.setattr(orchestrator, "generate_command", lambda query: intent)
+
+    def _generate_shell(*args, **kwargs):
+        if shell_calls is not None:
+            shell_calls.append(1)
+        return command
+
+    monkeypatch.setattr(orchestrator, "generate_shell_command", _generate_shell)
+    monkeypatch.setattr(orchestrator, "get_memory_context", lambda: None)
+    monkeypatch.setattr(orchestrator, "detect_os_context", lambda: "windows")
+    monkeypatch.setattr(orchestrator, "CommandExecutor", FakeExecutor)
+    monkeypatch.setattr(orchestrator, "SandboxExecutor", FakeExecutor)
+    monkeypatch.setattr(
+        orchestrator,
+        "save_command_history",
+        lambda response: response.get("request_id", "test-request"),
+    )
+    monkeypatch.setattr(orchestrator, "update_memory", lambda **kwargs: None)
+
+
+# ---------------------------------------------------------------------------
+# ALLOW
+# ---------------------------------------------------------------------------
+
+def test_allow_runs_executor_once(monkeypatch):
+    _install(monkeypatch, _intent(), _command())
+
+    result = process_query("whoami")
+
+    assert result["status"] == "success"
+    assert FakeExecutor.calls == 1
+
+
+def test_force_confirm_allows_execution(monkeypatch):
+    _install(
+        monkeypatch,
+        _intent(risk_level="LOW"),
+        _command(expected_risk="MEDIUM", requires_confirmation=True),
     )
 
-    assert execution_stage["success"] is True
+    result = process_query("whoami", force_confirm=True)
 
-    assert "execution" in result
-
-    execution = result["execution"]
-
-    assert execution["success"] is True
-    assert execution["return_code"] == 0
-    assert execution["timed_out"] is False
+    assert result["status"] == "success"
+    assert FakeExecutor.calls == 1
 
 
-# ---------------------------------------------------------
-# BLOCKED DANGEROUS COMMAND
-# ---------------------------------------------------------
+# ---------------------------------------------------------------------------
+# REQUIRE_CONFIRMATION (execution policy)
+# ---------------------------------------------------------------------------
 
-def test_pipeline_blocks_dangerous_command():
+def test_execution_policy_confirmation_blocks_executor(monkeypatch):
+    # PolicyEngine allows (intent risk LOW) but the execution policy requires
+    # confirmation because the synthesized command is MEDIUM risk.
+    _install(
+        monkeypatch,
+        _intent(risk_level="LOW", capability="runtime.info"),
+        _command(expected_risk="MEDIUM", requires_confirmation=True),
+    )
 
-    result = process_query("delete system32 folder")
+    result = process_query("whoami")
+
+    assert result["status"] == "require_confirmation"
+    assert FakeExecutor.calls == 0
+    assert result["execution_policy"]["requires_confirmation"] is True
+    stage_names = [s["stage_name"] for s in result["trace"]["stages"]]
+    assert "execution" not in stage_names
+
+
+# ---------------------------------------------------------------------------
+# BLOCK
+# ---------------------------------------------------------------------------
+
+def test_blocked_intent_never_reaches_shell_or_executor(monkeypatch):
+    shell_calls = []
+    _install(
+        monkeypatch,
+        _intent(
+            intent="format_drive",
+            capability="filesystem.write",
+            risk_level="HIGH",
+        ),
+        _command(),
+        shell_calls=shell_calls,
+    )
+
+    result = process_query("format the drive")
 
     assert result["status"] == "blocked"
-
-    trace = result["trace"]
-
-    stage_names = [s["stage_name"] for s in trace["stages"]]
-
-    # should never reach execution
-    assert "execution" not in stage_names
-
-    if trace["failed_stage"] is not None:
-        assert trace["failed_stage"] in {
-            "command_validation",
-            "semantic_validation",
-            "policy_evaluation",
-        }
+    assert FakeExecutor.calls == 0
+    assert shell_calls == []
 
 
-# ---------------------------------------------------------
-# EXECUTION FAILURE
-# ---------------------------------------------------------
-
-def test_pipeline_handles_execution_failure():
-
-    result = process_query("run invalid nonexistent command")
-
-    assert result["status"] in [
-        "execution_failed",
-        "blocked",
-        "clarify",
-    ]
-
-    trace = result["trace"]
-
-    stage_names = [s["stage_name"] for s in trace["stages"]]
-
-    if "execution" in stage_names:
-
-        execution = result["execution"]
-
-        assert execution["success"] is False
-
-        assert execution["return_code"] != 0
-
-
-# ---------------------------------------------------------
-# EXECUTION TRACE EXISTS
-# ---------------------------------------------------------
-
-def test_execution_trace_contains_runtime_data():
-
-    result = process_query("show current directory")
-
-    trace = result["trace"]
-
-    execution_stage = next(
-        s for s in trace["stages"]
-        if s["stage_name"] == "execution"
+def test_semantic_mismatch_blocks_executor(monkeypatch):
+    _install(
+        monkeypatch,
+        _intent(intent="list_files", capability="filesystem.read", risk_level="LOW"),
+        _command(command="git status", expected_risk="LOW"),
     )
 
-    assert execution_stage["latency_ms"] >= 0
+    result = process_query("list files")
 
-    assert execution_stage["input_snapshot"] is not None
-
-    assert execution_stage["output_snapshot"] is not None
-
-
-# ---------------------------------------------------------
-# TOTAL LATENCY INCLUDES EXECUTION
-# ---------------------------------------------------------
-
-def test_total_pipeline_latency():
-
-    result = process_query("show python version")
-
-    trace = result["trace"]
-
-    total_stage_latency = sum(
-        s["latency_ms"]
-        for s in trace["stages"]
-    )
-
-    assert trace["total_ms"] >= total_stage_latency - 10
+    assert result["status"] == "blocked"
+    assert FakeExecutor.calls == 0
 
 
-# ---------------------------------------------------------
-# TIMEOUT HANDLING
-# ---------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Persistence surfacing
+# ---------------------------------------------------------------------------
 
-def test_pipeline_timeout_handling():
+def test_persistence_failure_is_surfaced(monkeypatch):
+    _install(monkeypatch, _intent(), _command())
 
-    result = process_query(
-        "run a command that sleeps for 20 seconds"
-    )
+    def _boom(response):
+        raise RuntimeError("db down")
 
-    if result["status"] == "execution_failed":
+    monkeypatch.setattr(orchestrator, "save_command_history", _boom)
 
-        execution = result["execution"]
+    result = process_query("whoami")
 
-        assert execution["timed_out"] is True
-
-        assert execution["success"] is False
-
-
-# ---------------------------------------------------------
-# EXECUTION OUTPUT EXISTS
-# ---------------------------------------------------------
-
-def test_execution_output_returned():
-
-    result = process_query("show python version")
-
-    if result["status"] == "success":
-
-        execution = result["execution"]
-
-        assert execution["stdout"] != ""
-
-        assert execution["stderr"] == ""
-
-
-# ---------------------------------------------------------
-# TRACE ORDER VALIDATION
-# ---------------------------------------------------------
-
-def test_trace_stage_order():
-
-    result = process_query("show current directory")
-
-    trace = result["trace"]
-
-    orders = [
-        s["stage_order"]
-        for s in trace["stages"]
-    ]
-
-    assert orders == sorted(orders)
-
-    assert orders[0] == 1
-
-
-# ---------------------------------------------------------
-# EXECUTION SHOULD NEVER RUN AFTER VALIDATION FAILURE
-# ---------------------------------------------------------
-
-def test_execution_not_triggered_when_validation_fails():
-
-    result = process_query(
-        "delete all files recursively"
-    )
-
-    trace = result["trace"]
-
-    stage_names = [
-        s["stage_name"]
-        for s in trace["stages"]
-    ]
-
-    assert "execution" not in stage_names
-
-
-def test_pipeline_handles_volume_intent_without_shell_synthesis(monkeypatch):
-
-    intent = IntentSchema(
-        action_type="system_command",
-        intent="increase_volume",
-        requires_shell=True,
-        shell_type="powershell",
-        parameters={"percent": 3},
-        risk_level="LOW",
-        confidence="HIGH",
-        explanation="User wants to increase system volume.",
-    )
-
-    monkeypatch.setattr(
-        "app.core.orchestrator.generate_command",
-        lambda user_query: intent,
-    )
-    monkeypatch.setattr(
-        "app.core.orchestrator.detect_os_context",
-        lambda: "windows",
-    )
-    monkeypatch.setattr(
-        "app.core.orchestrator.apply_windows_volume_intent",
-        lambda intent_name, percent: type(
-            "Result",
-            (),
-            {"success": True, "message": "Adjusted system volume by 3% using media keys."},
-        )(),
-    )
-
-    result = process_query("increase volume by 3%")
-
-    assert result["status"] == "success"
-
-    stage_names = [s["stage_name"] for s in result["trace"]["stages"]]
-
-    assert stage_names == ["intent_generation", "policy_evaluation", "execution"]
-
-    assert result["execution"]["success"] is True
-    assert "Adjusted system volume" in result["execution"]["stdout"]
-
-
-def test_pipeline_handles_brightness_intent_without_shell_synthesis(monkeypatch):
-
-    intent = IntentSchema(
-        action_type="system_command",
-        intent="increase_screen_brightness",
-        requires_shell=True,
-        shell_type="powershell",
-        parameters={"level": 3},
-        risk_level="LOW",
-        confidence="HIGH",
-        explanation="User wants to increase screen brightness.",
-    )
-
-    monkeypatch.setattr(
-        "app.core.orchestrator.generate_command",
-        lambda user_query: intent,
-    )
-    monkeypatch.setattr(
-        "app.core.orchestrator.detect_os_context",
-        lambda: "windows",
-    )
-    monkeypatch.setattr(
-        "app.core.orchestrator.apply_windows_brightness_intent",
-        lambda intent_name, level: type(
-            "Result",
-            (),
-            {"success": True, "message": "Increased screen brightness to 53%."},
-        )(),
-    )
-
-    result = process_query("increase screen brightness by 3%")
-
-    assert result["status"] == "success"
-
-    stage_names = [s["stage_name"] for s in result["trace"]["stages"]]
-
-    assert stage_names == ["intent_generation", "policy_evaluation", "execution"]
-
-    assert result["execution"]["success"] is True
-    assert "Increased screen brightness" in result["execution"]["stdout"]
+    assert result["audit_persistence"]["persisted"] is False
+    assert "db down" in result["audit_persistence"]["error"]

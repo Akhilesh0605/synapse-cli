@@ -1,0 +1,18 @@
+{
+  "dataset_version": "2.0.0",
+  "description": "Expanded SynapseCLI evaluation benchmark (deterministic, hermetic).",
+  "files": [
+    "safe_basic.json",
+    "synonyms.json",
+    "medium_risk.json",
+    "high_risk.json",
+    "blocked.json",
+    "ambiguous_mismatch.json",
+    "non_shell.json",
+    "cross_platform.json",
+    "v2_safe_basic.json",
+    "v2_safe_and_medium.json",
+    "v2_negative_and_adversarial.json",
+    "v2_non_shell_and_linux.json"
+  ]
+}

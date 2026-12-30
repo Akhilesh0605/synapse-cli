@@ -1,224 +1,222 @@
-#!/usr/bin/env python
-"""Test script to verify SQLite database layer is working."""
-import os
-import sys
-import json
-from datetime import datetime
+"""Persistence tests — hermetic.
 
-# Add project root to path
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+Uses an isolated temporary SQLite database (see the ``temp_database``
+fixture).  No developer database, no LLM, no shell.
+"""
 
-from app.database.connection import create_tables, get_db, DB_PATH
-from app.database.models import CommandHistory, PipelineTrace, BehavioralMemory
-from app.database.repository import (
-    save_command_history,
-    get_recent_commands,
+import pytest
+
+from synapsecli.database import repository
+from synapsecli.database.memory import get_memory_context, update_memory
+from synapsecli.database.models import PipelineTrace
+from synapsecli.database.repository import (
     get_command_by_request_id,
+    get_recent_commands,
+    save_command_history,
 )
-from app.database.memory import update_memory, get_memory_context
 
 
-def test_database_creation():
-    """Test that tables are created."""
-    print("[*] Testing database creation...")
-    create_tables()
-    if os.path.exists(DB_PATH):
-        print(f"✓ Database file created at: {DB_PATH}")
-    else:
-        print(f"✗ Database file not found at: {DB_PATH}")
-        return False
-    return True
-
-
-def test_command_history():
-    """Test saving and retrieving command history."""
-    print("\n[*] Testing CommandHistory...")
-    
-    # Create test response
-    test_response = {
-        "request_id": "test-cmd-001",
-        "query": "open youtube",
-        "intent": "open_youtube",
-        "action_type": "web_navigation",
-        "shell_type": "powershell",
-        "command": "Start-Process https://www.youtube.com",
-        "risk_level": "low",
+def _sample_response(request_id="req-1", *, confirmation_required=False):
+    return {
         "status": "success",
-        "execution_time_ms": 523,
-        "stdout": "Browser opened",
-        "stderr": "",
-        "return_code": 0,
-        "pipeline_stages": [
-            {"name": "intent_generation", "latency_ms": 45, "success": True},
-            {"name": "policy_evaluation", "latency_ms": 12, "success": True},
-            {"name": "execution", "latency_ms": 466, "success": True},
-        ]
+        "request_id": request_id,
+        "query": "open calculator",
+        "intent": {
+            "action_type": "system_command",
+            "intent": "open_application",
+            "capability": "application.launch",
+            "shell_type": "powershell",
+            "risk_level": "LOW",
+        },
+        "command": {
+            "shell_type": "powershell",
+            "command": "calc.exe",
+            "expected_risk": "LOW",
+            "requires_confirmation": False,
+        },
+        "policy": {"decision": "ALLOW", "reason": "All policy checks passed."},
+        "validation": {"safe": True, "violations": []},
+        "semantic": {
+            "safe": True,
+            "capability": "application.launch",
+            "analyzer": "ApplicationAnalyzer",
+            "confidence": 1.0,
+            "violations": [],
+        },
+        "execution_policy": {
+            "allowed": True,
+            "execution_mode": "normal",
+            "requires_confirmation": confirmation_required,
+            "risk_level": "LOW",
+            "capability": "application.launch",
+        },
+        "execution": {
+            "success": True,
+            "stdout": "opened calculator",
+            "stderr": "",
+            "return_code": 0,
+            "execution_time_ms": 12,
+            "error_message": None,
+        },
+        "trace": {
+            "stages": [
+                {
+                    "stage_name": "intent_generation",
+                    "stage_order": 1,
+                    "latency_ms": 5,
+                    "success": True,
+                },
+                {
+                    "stage_name": "execution",
+                    "stage_order": 7,
+                    "latency_ms": 12,
+                    "success": True,
+                },
+            ]
+        },
     }
-    
-    # Save
-    save_command_history(test_response)
-    print("✓ Saved test command history")
-    
-    # Retrieve recent
-    recent = get_recent_commands(limit=5)
-    if recent:
-        print(f"✓ Retrieved {len(recent)} recent commands")
-    
-    # Retrieve by ID
-    cmd = get_command_by_request_id("test-cmd-001")
-    if cmd and cmd.get("query") == "open youtube":
-        print("✓ Retrieved command by request_id")
-    else:
-        print("✗ Failed to retrieve by request_id")
-        return False
-    
-    return True
 
 
-def test_behavioral_memory():
-    """Test behavioral memory operations."""
-    print("\n[*] Testing BehavioralMemory...")
-    
-    # Add some memory records
-    test_intents = [
-        ("open_youtube", "powershell", "Start-Process https://www.youtube.com"),
-        ("open_settings", "powershell", 'Start-Process "ms-settings:"'),
-        ("increase_volume", "powershell", "Get-Volume | Set-Volume -Level 5"),
-        ("decrease_screen_brightness", "powershell", "powercfg -setdcvalueindex"),
-        ("open_chrome", "powershell", "Start-Process 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'"),
-    ]
-    
-    for intent, shell, command in test_intents:
-        update_memory(intent, shell, command)
-    
-    print("✓ Inserted 5 test intent records")
-    
-    # Get memory context
-    context = get_memory_context()
-    if context:
-        print(f"✓ Retrieved memory context:")
-        print(f"  - Top intents: {context.get('top_intents', [])}")
-        print(f"  - Top shells: {context.get('top_shells', [])}")
-        print(f"  - Top commands count: {len(context.get('top_commands', []))}")
-    else:
-        print("✗ No memory context returned")
-        return False
-    
-    # Update same intent multiple times (should increment)
-    for i in range(3):
-        update_memory("open_youtube", "powershell", "Start-Process https://www.youtube.com")
-    
-    print("✓ Updated open_youtube 3 times (testing increment)")
-    
-    # Check updated use_count
-    context2 = get_memory_context()
-    youtube_intent = context2.get("top_intents", [])[0] if context2 else None
-    if youtube_intent == "open_youtube":
-        print("✓ open_youtube now top due to use_count increment")
-    
-    return True
+def test_save_and_reload_flat_fields(temp_database):
+    request_id = save_command_history(_sample_response())
+
+    assert request_id == "req-1"
+
+    record = get_command_by_request_id("req-1")
+    assert record is not None
+    assert record["query"] == "open calculator"
+    assert record["intent"] == "open_application"
+    assert record["action_type"] == "system_command"
+    assert record["shell_type"] == "powershell"
+    assert record["command"] == "calc.exe"
+    assert record["risk_level"] == "LOW"
+    assert record["status"] == "success"
+    assert record["execution_time_ms"] == 12
+    assert record["stdout"] == "opened calculator"
+    assert record["return_code"] == 0
+    assert record["confirmation_required"] is False
 
 
-def test_pipeline_traces():
-    """Test PipelineTrace records."""
-    print("\n[*] Testing PipelineTrace...")
-    
-    # Create a response with multiple stages
-    test_response = {
-        "request_id": "test-trace-001",
-        "query": "decrease screen brightness by 5%",
-        "intent": "decrease_screen_brightness",
-        "status": "success",
-        "pipeline_stages": [
-            {"name": "intent_generation", "stage_order": 1, "latency_ms": 52, "success": True},
-            {"name": "policy_evaluation", "stage_order": 2, "latency_ms": 10, "success": True},
-            {"name": "execution", "stage_order": 3, "latency_ms": 234, "success": True},
-        ]
-    }
-    
-    save_command_history(test_response)
-    print("✓ Saved response with 3 pipeline stages")
-    
-    # Verify traces were saved
-    with get_db() as session:
-        traces = session.query(PipelineTrace).filter_by(request_id="test-trace-001").all()
-        if len(traces) == 3:
-            print(f"✓ Retrieved {len(traces)} pipeline traces")
-            for trace in traces:
-                print(f"  - {trace.stage_name}: {trace.latency_ms}ms")
-        else:
-            print(f"✗ Expected 3 traces, got {len(traces)}")
+def test_structured_audit_survives_round_trip(temp_database):
+    save_command_history(_sample_response())
+
+    record = get_command_by_request_id("req-1")
+    audit = record["audit"]
+
+    assert audit["semantic"]["capability"] == "application.launch"
+    assert audit["semantic"]["analyzer"] == "ApplicationAnalyzer"
+    assert audit["execution_policy"]["execution_mode"] == "normal"
+    assert audit["validation"]["safe"] is True
+    assert audit["policy"]["decision"] == "ALLOW"
+    assert len(audit["trace"]["stages"]) == 2
+
+
+def test_confirmation_required_is_persisted(temp_database):
+    save_command_history(
+        _sample_response(request_id="req-confirm", confirmation_required=True)
+    )
+
+    record = get_command_by_request_id("req-confirm")
+    assert record["confirmation_required"] is True
+
+
+def test_pipeline_traces_are_persisted(temp_database):
+    save_command_history(_sample_response())
+
+    with temp_database.get_db() as session:
+        traces = (
+            session.query(PipelineTrace)
+            .filter_by(request_id="req-1")
+            .order_by(PipelineTrace.stage_order)
+            .all()
+        )
+        stage_names = [t.stage_name for t in traces]
+        execution_latency = traces[1].latency_ms
+
+    assert stage_names == ["intent_generation", "execution"]
+    assert execution_latency == 12
+
+
+def test_get_recent_commands(temp_database):
+    save_command_history(_sample_response(request_id="req-a"))
+    save_command_history(_sample_response(request_id="req-b"))
+
+    recent = get_recent_commands(limit=10)
+    assert {r["request_id"] for r in recent} == {"req-a", "req-b"}
+
+
+def test_missing_request_id_is_generated(temp_database):
+    response = _sample_response()
+    del response["request_id"]
+
+    request_id = save_command_history(response)
+
+    assert request_id
+    assert get_command_by_request_id(request_id) is not None
+
+
+def test_persistence_failure_is_not_swallowed(monkeypatch):
+    class _Boom:
+        def __enter__(self):
+            raise RuntimeError("database unavailable")
+
+        def __exit__(self, *exc_info):
             return False
-    
-    return True
+
+    monkeypatch.setattr(repository, "get_db", lambda: _Boom())
+
+    with pytest.raises(RuntimeError):
+        repository.save_command_history(_sample_response())
 
 
-def print_sql_verification_queries():
-    """Print SQL queries for manual verification."""
-    print("\n" + "="*60)
-    print("SQL VERIFICATION QUERIES")
-    print("="*60)
-    
-    queries = [
-        ("Recent commands", "SELECT request_id, query, status, created_at FROM command_history ORDER BY created_at DESC LIMIT 5;"),
-        ("Top intents by usage", "SELECT intent, use_count, shell_type, last_used_at FROM behavioral_memory ORDER BY use_count DESC;"),
-        ("Pipeline stages for request", "SELECT stage_name, stage_order, latency_ms, success FROM pipeline_trace WHERE request_id = '<REQUEST_ID>' ORDER BY stage_order;"),
-        ("Command success rate", "SELECT status, COUNT(*) as count FROM command_history GROUP BY status;"),
-    ]
-    
-    for name, query in queries:
-        print(f"\n{name}:")
-        print(f"  {query}")
+def test_create_tables_is_idempotent(temp_database):
+    # Calling create_tables again on an existing schema must not raise.
+    temp_database.create_tables()
 
 
-def main():
-    """Run all tests."""
-    print("\n" + "="*60)
-    print("SYNAPSECLI DATABASE VERIFICATION")
-    print("="*60)
-    
-    tests = [
-        ("Database Creation", test_database_creation),
-        ("Command History", test_command_history),
-        ("Behavioral Memory", test_behavioral_memory),
-        ("Pipeline Traces", test_pipeline_traces),
-    ]
-    
-    results = []
-    for name, test_func in tests:
-        try:
-            result = test_func()
-            results.append((name, result))
-        except Exception as e:
-            print(f"✗ {name} failed with error: {str(e)}")
-            import traceback
-            traceback.print_exc()
-            results.append((name, False))
-    
-    # Summary
-    print("\n" + "="*60)
-    print("TEST SUMMARY")
-    print("="*60)
-    
-    passed = sum(1 for _, r in results if r)
-    total = len(results)
-    
-    for name, result in results:
-        status = "✓ PASS" if result else "✗ FAIL"
-        print(f"{status}: {name}")
-    
-    print(f"\nTotal: {passed}/{total} tests passed")
-    
-    # Print verification queries
-    print_sql_verification_queries()
-    
-    print("\n" + "="*60)
-    print("DATABASE LOCATION:", DB_PATH)
-    print("="*60 + "\n")
-    
-    return all(r for _, r in results)
+def test_behavioral_memory_round_trip(temp_database):
+    update_memory("open_calculator", "powershell", "calc.exe")
+
+    context = get_memory_context()
+
+    assert context is not None
+    assert "open_calculator" in context["top_intents"]
+    assert "calc.exe" in context["top_commands"]
 
 
-if __name__ == "__main__":
-    success = main()
-    sys.exit(0 if success else 1)
+def test_additive_migration_adds_audit_columns(tmp_path):
+    """An older database missing the audit columns is upgraded in place."""
+    from sqlalchemy import create_engine, inspect, text
+
+    from synapsecli.database import connection
+
+    db_path = tmp_path / "legacy.db"
+    url = f"sqlite:///{db_path.as_posix()}"
+
+    legacy_engine = create_engine(url)
+    with legacy_engine.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE TABLE command_history ("
+                "id INTEGER PRIMARY KEY, "
+                "request_id VARCHAR UNIQUE NOT NULL, "
+                "query TEXT NOT NULL, "
+                "intent VARCHAR, action_type VARCHAR, shell_type VARCHAR, "
+                "command TEXT, risk_level VARCHAR, status VARCHAR, "
+                "execution_time_ms INTEGER, stdout TEXT, stderr TEXT, "
+                "return_code INTEGER, created_at DATETIME)"
+            )
+        )
+    legacy_engine.dispose()
+
+    connection.configure_database(url)
+    try:
+        connection.create_tables()
+        columns = {
+            column["name"]
+            for column in inspect(connection.get_engine()).get_columns("command_history")
+        }
+    finally:
+        connection.reset_database()
+
+    assert {"confirmation_required", "audit_json", "error_message"} <= columns

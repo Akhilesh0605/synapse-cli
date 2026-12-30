@@ -1,24 +1,35 @@
-from app.schemas.command_schema import ShellCommandSchema
-from app.schemas.intent_schema import IntentSchema
-from app.semantic.semantic_validator import SemanticValidator
+"""SemanticValidator contract tests.
+
+Exercises the validator end-to-end (parse -> analyzer -> capability match)
+without executing anything.
+"""
+
+from synapsecli.schemas.command_schema import ShellCommandSchema
+from synapsecli.schemas.intent_schema import IntentSchema
+from synapsecli.semantic.semantic_validator import SemanticValidator
+
+validator = SemanticValidator()
 
 
-def test_open_settings_accepts_start_alias():
-    intent = IntentSchema(
+def _intent(capability: str, *, intent: str = "open_application") -> IntentSchema:
+    return IntentSchema(
         action_type="system_command",
-        intent="open_settings",
+        intent=intent,
+        capability=capability,
         requires_shell=True,
         shell_type="powershell",
         parameters={},
         risk_level="LOW",
         confidence="HIGH",
-        explanation="User wants to open Windows settings.",
+        explanation="Semantic validator test intent.",
     )
 
-    command = ShellCommandSchema(
+
+def _command(command: str) -> ShellCommandSchema:
+    return ShellCommandSchema(
         shell_type="powershell",
-        command="start ms-settings:",
-        explanation="Opens Windows Settings from PowerShell.",
+        command=command,
+        explanation="Semantic validator test command.",
         expected_risk="LOW",
         requires_confirmation=False,
         requires_sudo=False,
@@ -27,101 +38,49 @@ def test_open_settings_accepts_start_alias():
         error_context=None,
     )
 
-    result = SemanticValidator.validate(intent, command)
+
+def test_calculator_launch_is_accepted():
+    result = validator.validate(_intent("application.launch"), _command("calc.exe"))
 
     assert result.safe is True
-    assert result.base_command == "start-process"
-    assert result.capability == "system.launch"
+    assert result.capability == "application.launch"
+    assert result.analyzer == "ApplicationAnalyzer"
 
 
-def test_increase_volume_accepts_volume_cmdlets():
-    intent = IntentSchema(
-        action_type="system_command",
-        intent="increase_volume",
-        requires_shell=True,
-        shell_type="powershell",
-        parameters={"percent": 3},
-        risk_level="LOW",
-        confidence="HIGH",
-        explanation="User wants to increase audio volume.",
+def test_start_process_calculator_is_application_launch():
+    result = validator.validate(
+        _intent("application.launch"), _command("Start-Process calc.exe")
     )
-
-    command = ShellCommandSchema(
-        shell_type="powershell",
-        command="Get-Volume | Set-Volume -Level (-3)",
-        explanation="Adjusts volume by the requested amount.",
-        expected_risk="LOW",
-        requires_confirmation=False,
-        requires_sudo=False,
-        confidence="HIGH",
-        retry_attempt=0,
-        error_context=None,
-    )
-
-    result = SemanticValidator.validate(intent, command)
 
     assert result.safe is True
-    assert result.base_command == "get-volume"
-    assert result.capability == "system.media"
+    assert result.capability == "application.launch"
 
 
-def test_increase_screen_brightness_accepts_powercfg():
-    intent = IntentSchema(
-        action_type="system_command",
-        intent="increase_screen_brightness",
-        requires_shell=True,
-        shell_type="powershell",
-        parameters={"level": 3},
-        risk_level="LOW",
-        confidence="HIGH",
-        explanation="User wants to increase screen brightness.",
-    )
-
-    command = ShellCommandSchema(
-        shell_type="powershell",
-        command="powercfg -setdcvalueindex EXE 1C04F4A5-6EA2-4c9d-a8e7-Cb0f4A5B3D65 18 3",
-        explanation="Adjusts screen brightness on battery power.",
-        expected_risk="LOW",
-        requires_confirmation=False,
-        requires_sudo=False,
-        confidence="HIGH",
-        retry_attempt=0,
-        error_context=None,
-    )
-
-    result = SemanticValidator.validate(intent, command)
+def test_browser_launch_is_accepted():
+    result = validator.validate(_intent("browser.launch"), _command("chrome.exe"))
 
     assert result.safe is True
-    assert result.base_command == "powercfg"
-    assert result.capability == "system.display"
+    assert result.capability == "browser.launch"
 
 
-def test_open_youtube_accepts_start_process_url():
-    intent = IntentSchema(
-        action_type="system_command",
-        intent="open_youtube",
-        requires_shell=True,
-        shell_type="powershell",
-        parameters={"url": "https://www.youtube.com"},
-        risk_level="LOW",
-        confidence="HIGH",
-        explanation="User wants to open YouTube.",
+def test_capability_mismatch_is_rejected():
+    result = validator.validate(
+        _intent("filesystem.read", intent="list_files"), _command("git status")
     )
 
-    command = ShellCommandSchema(
-        shell_type="powershell",
-        command="Start-Process 'https://www.youtube.com'",
-        explanation="Opens YouTube in the default browser.",
-        expected_risk="LOW",
-        requires_confirmation=False,
-        requires_sudo=False,
-        confidence="HIGH",
-        retry_attempt=0,
-        error_context=None,
+    assert result.safe is False
+    assert any(v.rule == "CAPABILITY_MISMATCH" for v in result.violations)
+    assert result.capability == "vcs.read"
+
+
+def test_unknown_command_is_rejected():
+    result = validator.validate(
+        _intent("filesystem.read", intent="list_files"),
+        _command("kubectl get pods"),
     )
 
-    result = SemanticValidator.validate(intent, command)
-
-    assert result.safe is True
-    assert result.base_command == "start-process"
-    assert result.capability == "system.launch"
+    assert result.safe is False
+    assert result.capability == "unknown"
+    rules = {v.rule for v in result.violations}
+    assert "LOW_CONFIDENCE" in rules
+    assert "CAPABILITY_MISMATCH" in rules

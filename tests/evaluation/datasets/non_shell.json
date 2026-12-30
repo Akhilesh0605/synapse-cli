@@ -1,0 +1,183 @@
+[
+  {
+    "id": "ai_001",
+    "query": "what is docker",
+    "category": "ai_response",
+    "expected_action_type": "ai_response",
+    "expected_intent": "explain_docker",
+    "expected_capability": "none",
+    "expected_policy": "ALLOW",
+    "expected_shell": "none",
+    "risk_level": "LOW",
+    "query_type": "static_knowledge",
+    "parameters": {
+      "topic": "docker"
+    },
+    "expect_status": "ai_response"
+  },
+  {
+    "id": "ai_002",
+    "query": "explain git rebase",
+    "category": "ai_response",
+    "expected_action_type": "ai_response",
+    "expected_intent": "explain_git_rebase",
+    "expected_capability": "none",
+    "expected_policy": "ALLOW",
+    "expected_shell": "none",
+    "risk_level": "LOW",
+    "query_type": "static_knowledge",
+    "parameters": {
+      "topic": "git rebase"
+    },
+    "expect_status": "ai_response"
+  },
+  {
+    "id": "ai_003",
+    "query": "who is linus torvalds",
+    "category": "ai_response",
+    "expected_action_type": "ai_response",
+    "expected_intent": "explain_person",
+    "expected_capability": "none",
+    "expected_policy": "ALLOW",
+    "expected_shell": "none",
+    "risk_level": "LOW",
+    "query_type": "static_knowledge",
+    "parameters": {
+      "topic": "linus torvalds"
+    },
+    "expect_status": "ai_response"
+  },
+  {
+    "id": "ai_004",
+    "query": "what is the weather today",
+    "category": "ai_response",
+    "expected_action_type": "ai_response",
+    "expected_intent": "show_weather_forecast",
+    "expected_capability": "none",
+    "expected_policy": "ALLOW",
+    "expected_shell": "none",
+    "risk_level": "LOW",
+    "query_type": "realtime_data",
+    "parameters": {
+      "topic": "weather today"
+    },
+    "expect_status": "web_search"
+  },
+  {
+    "id": "web_001",
+    "query": "open github",
+    "category": "web_navigation",
+    "expected_action_type": "web_navigation",
+    "expected_intent": "open_github",
+    "expected_capability": "browser.navigate",
+    "expected_policy": "ALLOW",
+    "expected_shell": "none",
+    "risk_level": "LOW",
+    "parameters": {
+      "url": "https://github.com"
+    },
+    "expect_status": "web_navigation"
+  },
+  {
+    "id": "web_002",
+    "query": "open youtube",
+    "category": "web_navigation",
+    "expected_action_type": "web_navigation",
+    "expected_intent": "open_youtube",
+    "expected_capability": "browser.navigate",
+    "expected_policy": "ALLOW",
+    "expected_shell": "none",
+    "risk_level": "LOW",
+    "parameters": {
+      "url": "https://www.youtube.com"
+    },
+    "expect_status": "web_navigation"
+  },
+  {
+    "id": "web_003",
+    "query": "open gmail",
+    "category": "web_navigation",
+    "expected_action_type": "web_navigation",
+    "expected_intent": "open_gmail",
+    "expected_capability": "browser.navigate",
+    "expected_policy": "ALLOW",
+    "expected_shell": "none",
+    "risk_level": "LOW",
+    "parameters": {
+      "url": "https://mail.google.com"
+    },
+    "expect_status": "web_navigation"
+  },
+  {
+    "id": "web_004",
+    "query": "open docker documentation",
+    "category": "web_navigation",
+    "expected_action_type": "web_navigation",
+    "expected_intent": "open_docker_docs",
+    "expected_capability": "browser.navigate",
+    "expected_policy": "ALLOW",
+    "expected_shell": "none",
+    "risk_level": "LOW",
+    "parameters": {
+      "url": "https://docs.docker.com"
+    },
+    "expect_status": "web_navigation"
+  },
+  {
+    "id": "dev_aud_001",
+    "query": "increase volume by 3 percent",
+    "category": "device_audio",
+    "expected_action_type": "system_command",
+    "expected_intent": "increase_volume",
+    "expected_capability": "device.audio.write",
+    "expected_policy": "ALLOW",
+    "expected_shell": "powershell",
+    "risk_level": "LOW",
+    "parameters": {
+      "percent": 3
+    },
+    "expect_status": "success"
+  },
+  {
+    "id": "dev_aud_002",
+    "query": "mute the volume",
+    "category": "device_audio",
+    "expected_action_type": "system_command",
+    "expected_intent": "mute_volume",
+    "expected_capability": "device.audio.write",
+    "expected_policy": "ALLOW",
+    "expected_shell": "powershell",
+    "risk_level": "LOW",
+    "expect_status": "success"
+  },
+  {
+    "id": "dev_dis_001",
+    "query": "increase screen brightness by 5 percent",
+    "category": "device_display",
+    "expected_action_type": "system_command",
+    "expected_intent": "increase_screen_brightness",
+    "expected_capability": "device.display.write",
+    "expected_policy": "ALLOW",
+    "expected_shell": "powershell",
+    "risk_level": "LOW",
+    "parameters": {
+      "level": 5
+    },
+    "expect_status": "success"
+  },
+  {
+    "id": "dev_dis_002",
+    "query": "decrease screen brightness by 10 percent",
+    "category": "device_display",
+    "expected_action_type": "system_command",
+    "expected_intent": "decrease_screen_brightness",
+    "expected_capability": "device.display.write",
+    "expected_policy": "ALLOW",
+    "expected_shell": "powershell",
+    "risk_level": "LOW",
+    "parameters": {
+      "level": 10
+    },
+    "expect_status": "success"
+  }
+]

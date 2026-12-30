@@ -1,4 +1,4 @@
-from app.cli.main import app
+from synapsecli.cli.main import main
 
-if __name__=="__main__":
-    app()
+if __name__ == "__main__":
+    main()

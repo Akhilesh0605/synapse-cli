@@ -64,17 +64,28 @@ poetry.lock
 
 # Environments
 .env
+.env.*
+!.env.example
 .venv
 env/
 venv/
 ENV/
 env.bak/
 venv.bak/
-synapsecli/
+/synapsecli/
 
 # Logs
 logs/
 *.log
+
+# Local databases and command history
+*.db
+*.sqlite
+*.sqlite3
+
+# Local developer/agent state and benchmark output
+.baton/
+tests/evaluation/results/
 
 # Shell scripts
 *.sh
@@ -92,3 +103,18 @@ Desktop.ini
 
 # Ignore prompts and test outputs
 tests/__pycache__/
+
+result*
+
+# Temporary files and local IDE state
+*.tmp
+*.temp
+*.bak
+/temp.py
+/test_commands.py
+/test_main.py
+/results_filesystem.txt
+.idea/
+*.code-workspace
+*.pem
+*.key
