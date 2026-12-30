@@ -2,7 +2,11 @@
 
 Synapse CLI is an experimental Python command-line assistant that interprets natural-language requests, proposes shell commands, applies local policy and validation checks, and can execute supported requests through host or Docker-backed paths.
 
-> **Project status:** Experimental. Development is paused indefinitely. This project is not production-ready, and its command-validation and execution boundaries have known limitations. Do not use it to run untrusted or destructive requests.
+> **Project status:** Experimental. Development is paused.
+
+I've decided to pause active development of Synapse CLI to focus on other projects and research. The repository remains open to community contributions. Feel free to fork the project, report issues, suggest improvements or submit pull requests. There is no guaranteed timeline for reviewing contributions.
+
+This project is not production-ready, and its command-validation and execution boundaries have known limitations. Do not use it to run untrusted or destructive requests.
 
 ## What is implemented
 
