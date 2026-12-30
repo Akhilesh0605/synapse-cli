@@ -150,9 +150,13 @@ Tests use temporary SQLite databases and mocks for many execution/provider bound
 
 These are proposals only. The project is paused; no implementation or release commitment is implied.
 
-## Packaging and license
+## Packaging
 
-The repository contains packaging metadata for the `synapsecli` Python distribution, but the package has not been verified as published on PyPI. The project license has not been selected; absent a license file, no license grant should be inferred.
+The repository contains packaging metadata for the `synapsecli` Python distribution, but the package has not been verified as published on PyPI.
+
+## License
+
+Synapse CLI is licensed under the MIT License. See [LICENSE](./LICENSE).
 
 ## Repository documentation
 
